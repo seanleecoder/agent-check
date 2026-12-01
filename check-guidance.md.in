@@ -1,0 +1,24 @@
+# Running local checks
+
+When executing lint, tests, typechecks or builds on Termux, run the project's
+documented command through this explicit wrapper:
+
+`__CHECK_COMMAND__ -- COMMAND ARGUMENTS`
+
+It repairs the child runtime's Termux interpreter paths and scratch directory.
+It does not intercept raw commands or provide filesystem containment.
+Use project virtual environments explicitly, including an absolute interpreter
+path when testing a disposable source copy. Follow the project's actual runner;
+do not assume pytest, lint or typecheck gates exist.
+
+Report each check as passed, failed, or blocked with the named prerequisite.
+An empty test collection is not a pass. Preserve the original check exit status
+when shortening output; the wrapper's `--log PATH` captures and displays a tail
+without losing failures. Use a short, writable system `$TMPDIR`, not a hardcoded
+`/tmp`. Keep test/review scratch outside Git checkouts: deep paths can exceed
+Unix socket limits, and Git can otherwise discover a parent repository.
+
+Label alternate local parsers, compilers and tool versions accurately; local
+test success does not establish full CI or production-build parity. Keep
+dependency installs and package commands that rewrite local configuration in
+disposable environments. Run compilation separately from upload/release steps.
