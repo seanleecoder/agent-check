@@ -653,7 +653,7 @@ class Checks(unittest.TestCase):
 
     def unittest_cli(self, tests, *args):
         """Every scenario runs serially and with workers; both must classify it identically."""
-        command = ('--', sys.executable, '-B', str(ROOT / 'check-unittest.py'), str(tests), *args)
+        command = ('--blocked-exit', '125', '--', sys.executable, '-B', str(ROOT / 'check-unittest.py'), str(tests), *args)
         # Its duration hints go with the fixture.
         env = {**os.environ, 'TMPDIR': str(self.root), 'XDG_CACHE_HOME': str(self.root / 'cache')}
         serial, parallel = self.cli(*command, env=env), self.cli(*command, '--jobs', '3', env=env)
@@ -697,25 +697,49 @@ class Checks(unittest.TestCase):
             self.assertIn('passed (exit 0)', stderr)
             self.assertEqual(len((self.root / 'check log.txt').read_text()), len('first\n') + 262145)
 
-    def test_the_bundled_runner_reports_blocked_and_other_125s_fail(self):
+    def test_blocked_is_a_declared_exit_code_never_a_guess(self):
         tests = self.root / 'tests'
         tests.mkdir()
         (tests / 'test_ok.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_ok(self): pass\n')
-        result = self.cli('--', sys.executable, '-B', str(ROOT / 'check-unittest.py'), str(tests),
-                          '--require', 'agent_check_missing_module_xyz')
+        runner = ('--', sys.executable, '-B', str(ROOT / 'check-unittest.py'), str(tests),
+                  '--require', 'agent_check_missing_module_xyz')
+        exits = lambda code: ('--', sys.executable, '-c', f'raise SystemExit({code})')
+        log = str(self.root / 'check.log')
+        for name, args, code, status in (
+                ('bundled runner, undeclared', runner, 125, 'failed'),
+                ('bundled runner, declared', ('--blocked-exit', '125', *runner), 125, 'blocked'),
+                ('declared through --log', ('--log', log, '--blocked-exit', '125', *runner), 125, 'blocked'),
+                ('another command, its own code', ('--blocked-exit', '4', *exits(4)), 4, 'blocked'),
+                ('another code than declared', ('--blocked-exit', '4', *exits(125)), 125, 'failed'),
+                ('a normal exit 143', ('--blocked-exit', '143', *exits(143)), 143, 'blocked')):
+            with self.subTest(name):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(f'agent-check: {status} (exit {code})', result.stderr)
+
+    def test_a_declared_code_never_reclassifies_signals_timeouts_or_wrapper_blockers(self):
+        sigterm = 128 + signal.SIGTERM
+        result = self.cli('--blocked-exit', str(sigterm), '--', sys.executable, '-c',
+                          'import os, signal; os.kill(os.getpid(), signal.SIGTERM)')
+        self.assertEqual(result.returncode, sigterm, result.stderr)
+        self.assertIn(f'agent-check: failed (exit {sigterm})', result.stderr)  # A real signal.
+        self.assertNotIn('blocked', result.stderr)
+        result = self.cli('--blocked-exit', '124', '--timeout', '.05', '--', sys.executable, '-c',
+                          'import time; time.sleep(10)')
+        self.assertEqual(result.returncode, 124, result.stderr)
+        self.assertIn('agent-check: failed (timeout', result.stderr)
+        result = self.cli('--blocked-exit', '3', '--', '/missing/check-command')
         self.assertEqual(result.returncode, check_env.BLOCKED, result.stderr)
-        self.assertIn('agent-check: blocked (exit 125)', result.stderr)
-        helper = self.root / 'bin/python-lint'
-        helper.parent.mkdir()
-        helper.write_text(f'#!{shutil.which("sh")}\nexit 125\n')
-        helper.chmod(0o755)
-        env = {**os.environ, 'PATH': f'{helper.parent}{os.pathsep}{os.environ["PATH"]}'}
-        for command in ([sys.executable, '-c', 'raise SystemExit(125)'],
-                        ['python-lint', '-B', str(ROOT / 'check-unittest.py')]):
-            with self.subTest(command=command[0]):
-                result = self.cli('--', *command, env=env)
-                self.assertEqual(result.returncode, check_env.BLOCKED, result.stderr)
-                self.assertIn('agent-check: failed (exit 125)', result.stderr)
+        self.assertIn('agent-check: blocked (check executable unavailable', result.stderr)
+
+    def test_invalid_blocked_exits_are_usage_errors(self):
+        marker = self.root / 'ran'
+        for value in ('0', '256', '-1', 'blocked'):
+            with self.subTest(value):
+                result = self.cli('--blocked-exit', value, '--', sys.executable, '-c',
+                                  f'open({str(marker)!r}, "w").close()')
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(marker.exists())
 
     def test_missing_executable_is_named_blocker(self):
         result = self.cli('--', '/missing/check-command')

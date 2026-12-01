@@ -14,7 +14,7 @@ any change to it.
 ## Rules
 
 1. Run the suite before committing: `python3 -B check-unittest.py tests --jobs 4`
-   (through `agent-check --` on Termux). An empty collection is a failure.
+   (through `agent-check --blocked-exit 125 --` on Termux). An empty collection is a failure.
 2. Every scripted edit asserts its anchor; every "0 hits" result is paired with a
    probe that returns hits.
 3. The installer never replaces a command it did not generate, and leaves files

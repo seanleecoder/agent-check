@@ -6,7 +6,7 @@ them.
 ## Run the tests
 
 ```bash
-python3 -B run-check.py -- python3 -B check-unittest.py tests --jobs 4
+python3 -B run-check.py --blocked-exit 125 -- python3 -B check-unittest.py tests --jobs 4
 ```
 
 The suite needs only Python 3.11+ and Bash. An empty collection is a failure, not a pass. Keep

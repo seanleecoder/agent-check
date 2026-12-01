@@ -29,4 +29,4 @@ jobs:
         run: |
           git config --global user.name ci
           git config --global user.email ci@example.invalid
-          python3 -B run-check.py -- python3 -B check-unittest.py tests --jobs 4
+          python3 -B run-check.py --blocked-exit 125 -- python3 -B check-unittest.py tests --jobs 4

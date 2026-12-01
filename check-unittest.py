@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path.cwd()))
 
 # check_env.BLOCKED, by value: importing lib/ would put it on the suites' import path.
 BLOCKED = 125
-# Seconds workers get after SIGTERM before they are killed; run-check.py's RUNNER_GRACE
+# Seconds workers get after SIGTERM before they are killed; run-check.py's GRACE
 # leaves room for it and the scratch removal after it.
 STOP_GRACE = 3
 
