@@ -12,7 +12,7 @@ python3 -B run-check.py --blocked-exit 125 -- python3 -B check-unittest.py tests
 The suite needs only Python 3.11+ and Bash. An empty collection is a failure, not a pass. Keep
 temporary fixtures in a short system `$TMPDIR` outside any Git checkout: deep paths exceed Unix
 socket limits, and a checkout above them changes Git discovery. The opt-in live test
-(`CHECK_CAPTURE=1`, see the README) needs the `claude` and `codex` CLIs and is not run in CI.
+(`CHECK_CAPTURE=1`, see the README) needs the `claude` CLI and is not run in CI.
 
 CI runs the offline suite on Ubuntu and macOS. Changes to the Termux runtime repair need a run on
 a Termux device as well; say in the pull request where you ran it.

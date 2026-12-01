@@ -1,35 +1,57 @@
 # agent-check
 
-Run one explicit check (lint, tests, typecheck, build) for a coding agent and report it as
-**passed**, **failed** or **blocked**, without losing the check's exit status. It was written
-for agents running on Android under [Termux](https://termux.dev), where it also repairs the
-child's runtime; elsewhere it adds the scratch directory, process cleanup and reporting
-described below. It also ships a small helper library (`lib/`) that other agent tooling
-imports.
+**The contract:** you give agent-check one explicit check command (lint, tests, typecheck,
+build). It runs it and ends with one line, `agent-check: passed|failed|blocked (detail)`, and
+exits with the check's own status. "Blocked" means a prerequisite is missing rather than the
+check failing: either agent-check could not start the check, or the check exited with a code
+you declared with `--blocked-exit`.
 
 ```bash
-agent-check -- COMMAND ARGUMENTS
-log=$(mktemp) && agent-check --log "$log" -- make test   # capture, show a tail, keep the exit status
+agent-check -- make test
+agent-check --blocked-exit 125 -- python3 -B check-unittest.py tests --jobs 4
+log=$(mktemp) && agent-check --log "$log" -- npm test   # capture, show a tail, keep the status
 ```
 
-## What it does, and what it does not
+It was written for coding agents (Claude Code, Codex) that run checks on their own and must
+report them honestly.
 
-- **Termux runtime repair.** The Termux Claude Code launcher drops `LD_PRELOAD`, so `/usr/bin/env`
-  and `/bin/bash` shebangs fail with 126 in raw commands. agent-check starts the check through a
-  fresh native Bash with termux-exec preloaded (keeping any existing preloads), so those
-  scripts run. Off Termux, the command runs as given.
-- **Scratch outside Git checkouts.** The child's `TMPDIR` is a writable system temporary
-  directory that is not inside any Git checkout (deep paths exceed Unix socket limits, and a
-  checkout above the scratch changes Git discovery).
-- **Process cleanup.** The check runs in its own session; on exit, timeout or cancellation its
-  process group is terminated, given a short grace period, then killed.
-- **A result you can trust.** The exit status is the check's own, also with `--log`; a reader
-  that stops early (`| head`) does not change it.
+## When to use it
 
-It does **not** intercept raw commands, install dependencies, or contain the check in any way:
+Use it when an agent runs a check and you want:
+
+- an unambiguous outcome line and the real exit status, also when the output is shortened
+  (`--log` keeps the whole output in a file and prints a tail; `| tail` would lose the status);
+- missing prerequisites reported as blocked instead of being confused with failures;
+- the check's process group cleaned up after it exits, times out or is cancelled;
+- a scratch `$TMPDIR` outside any Git checkout;
+- on Termux, scripts with `/usr/bin/env` or `/bin/bash` shebangs to work at all.
+
+Running the command directly is enough when you read its output yourself, nothing needs
+cleaning up, and you are not on Termux.
+
+## What it does on each platform
+
+| | Linux, macOS | Android (Termux) |
+| --- | --- | --- |
+| Outcome line, exit status kept, `--log` tail | yes | yes |
+| Declared blocked exit (`--blocked-exit`) | yes | yes |
+| Scratch `$TMPDIR` outside Git checkouts | yes | yes |
+| Process-group cleanup (grace, then kill) | yes | yes |
+| Shebang repair: native Bash with termux-exec preloaded, keeping existing preloads | not needed | yes, when the termux-exec library is present |
+
+The Termux Claude Code launcher drops `LD_PRELOAD`, so `/usr/bin/env` and `/bin/bash`
+shebangs fail with 126 in raw commands; that is what the repair fixes.
+
+## Boundaries
+
+agent-check does **not** intercept raw commands, install dependencies, or contain the check:
 the check runs with your privileges, environment variables (including credentials), network
-access and filesystem. Descendants that start their own session escape the group cleanup.
-See [SECURITY.md](SECURITY.md).
+access and filesystem. Descendants that start their own session or process group escape the
+cleanup. See [SECURITY.md](SECURITY.md).
+
+The status line is the reliable outcome when codes collide: a check that itself exits 124,
+125 or 128+N keeps that status, and only the line says whether agent-check timed out, was
+blocked or saw a signal.
 
 ## Requirements
 
@@ -69,7 +91,8 @@ The block sits between `<!-- agent-config:checks:start -->` and `<!-- agent-conf
 markers; other text in the file is kept, and a file with unrelated content but no markers is
 refused. Earlier versions of the file are saved under `~/.local/state/agent-check/`. A later plain
 install refreshes an existing block that names this checkout. The opt-in live test below checks
-that Claude Code and Codex actually see (or exclude) the guidance; run it first if you rely on it.
+that Claude Code actually receives the installed guidance; run it first if you rely on it. The
+installer writes only Claude Code's rule; for Codex, put the command in an `AGENTS.md`.
 
 ### Move, uninstall
 
@@ -95,7 +118,7 @@ you no longer need the saved guidance versions, `~/.local/state/agent-check`.
 ## Usage
 
 ```
-agent-check [--log PATH] [--tail N] [--timeout SECONDS] -- COMMAND [ARGUMENTS...]
+agent-check [--log PATH] [--tail N] [--timeout SECONDS] [--blocked-exit CODE] -- COMMAND [ARGUMENTS...]
 ```
 
 | Option | Default | Meaning |
@@ -103,6 +126,7 @@ agent-check [--log PATH] [--tail N] [--timeout SECONDS] -- COMMAND [ARGUMENTS...
 | `--log PATH` | none | Write the check's combined stdout and stderr to PATH (truncated first), then print its last `--tail` lines. Without it, output streams straight through. |
 | `--tail N` | 20 | Lines of the log to print; 0 prints none. |
 | `--timeout SECONDS` | 900 | Finite and positive. On expiry the check's process group is stopped. |
+| `--blocked-exit CODE` | none | The check's own exit code (1-255) for a missing prerequisite: reported as blocked, not failed. Only a normal exit matches, never a signal or timeout. |
 
 The last line on stderr is `agent-check: passed|failed|blocked (detail)`.
 
@@ -110,14 +134,11 @@ The last line on stderr is `agent-check: passed|failed|blocked (detail)`.
 | --- | --- |
 | 0 | passed |
 | 125 | blocked: a named prerequisite is missing (no such command, no writable scratch, no native Bash on Termux, Python too old) |
+| `--blocked-exit` CODE | blocked: the check said a prerequisite is missing |
 | 124 | failed: timeout |
 | 128+N | failed: ended by signal N |
 | 2 | usage error; nothing ran |
 | other | failed, with the check's own status |
-
-A check's own exit 125 counts as **blocked** only for the bundled `check-unittest.py` run
-directly as `python`, `python3` or `python3.N` with plain flags (`python3 -B check-unittest.py
-...`); for any other command it is a failure that keeps status 125.
 
 Logs can contain whatever the check prints, secrets included; keep them out of shared places.
 
@@ -126,12 +147,12 @@ Logs can contain whatever the check prints, secrets included; keep them out of s
 A unittest runner for agents:
 
 ```bash
-agent-check -- python3 -B /path/to/agent-check/check-unittest.py tests --jobs 4
+agent-check --blocked-exit 125 -- python3 -B /path/to/agent-check/check-unittest.py tests --jobs 4
 ```
 
 - An empty collection fails; a test module that cannot be imported fails.
-- `--require MODULE` (repeatable) declares a mandatory import; if it is missing, the run is
-  blocked (125) rather than failed.
+- `--require MODULE` (repeatable) declares a mandatory import; if it is missing, the run exits
+  125, which `--blocked-exit 125` reports as blocked rather than failed.
 - `--jobs N` runs scheduling units (a test class; a module with module fixtures; each method of a
   class that sets `check_parallel_split = True`) in N worker processes, longest first. Workers
   inherit the interpreter options of a direct Python invocation (`-W`, `-X`, `-O`, `-I`). Test IDs
@@ -161,12 +182,12 @@ block. Pin a release tag; changes to this surface are called out in the release 
 ## Tests
 
 ```bash
-agent-check -- python3 -B check-unittest.py tests --jobs 4
+agent-check --blocked-exit 125 -- python3 -B check-unittest.py tests --jobs 4
 CHECK_CAPTURE=1 agent-check -- python3 -B -m unittest tests.test_checks_capture -v   # opt-in live test
 ```
 
 The offline suite needs nothing beyond Python and Bash. The opt-in live test needs the `claude`
-and `codex` CLIs; it talks only to a local capture server. Keep temporary fixtures in a short
+CLI; it installs the guidance into a throwaway home and talks only to a local capture server. Keep temporary fixtures in a short
 system `$TMPDIR` outside Git checkouts. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License

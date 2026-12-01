@@ -43,6 +43,12 @@ class CheckEnv(unittest.TestCase):
         self.assertEqual(text.count(command), 1)
         self.assertNotIn('__CHECK_COMMAND__', text)
 
+    def test_guidance_is_platform_neutral_and_declares_blocked_before_the_delimiter(self):
+        text = check_env.guidance('/opt/python3')
+        self.assertTrue(text.split('\n\n')[1].startswith('When executing lint, tests, typechecks or builds, run'))
+        self.assertIn('`--blocked-exit CODE` before `--`', text)
+        self.assertIn('On Termux it also', text)
+
     def test_guidance_path_is_the_installers(self):
         self.assertEqual(check_env.CHECK_GUIDANCE, '.claude/rules/agent-checks.md')
 
