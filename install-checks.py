@@ -1,18 +1,16 @@
-"""Install the agent-check command, and optionally Claude's managed check guidance.
+"""Install the agent-check command, and optionally Claude Code's managed check guidance.
 
-The command goes to ~/.local/bin/agent-check unless --bin-dir says otherwise. Before
-agent-check became its own checkout, agent-config generated a wrapper at exactly
-${XDG_DATA_HOME:-~/.local/share}/agent-config/bin/agent-check (execing
-.../toolkit/run-check.sh). It would shadow the new command on PATH, so it is moved to
-a backup; --rollback undoes the newest such upgrade. Anything else at either path is
-a foreign command and is never replaced.
+The command goes to ~/.local/bin/agent-check unless --bin-dir says otherwise. It is a
+two-line wrapper naming this device's Bash and this checkout's run-check.sh. An existing
+file there is replaced only if it is that same wrapper; anything else is refused. The new
+command must run one trivial check before the install reports success; otherwise what this
+attempt changed is undone.
 """
 import argparse
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
 import errno
 import fcntl
-import json
 import os
 from pathlib import Path
 import re
@@ -20,7 +18,6 @@ import shlex
 import shutil
 import signal
 import stat
-import string
 import subprocess
 import sys
 import tempfile
@@ -30,23 +27,14 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'lib'))
 import check_env  # noqa: E402
 
-# Kept from agent-config so an existing managed block is recognised and replaced.
+# The guidance block's markers, named after the toolkit agent-check came from; existing
+# blocks carry them.
 BEGIN = '<!-- agent-config:checks:start -->'
 END = '<!-- agent-config:checks:end -->'
-LEGACY_SUFFIX = '/toolkit/run-check.sh'
-# What a destination held before an upgrade, so rollback undoes only that upgrade.
-PRIOR = ('absent', 'ours', 'in_place')
-# The escapes Bash's printf %q writes inside $'...', as bytes.
-ANSI_C = {'a': 7, 'b': 8, 'e': 27, 'E': 27, 'f': 12, 'n': 10, 'r': 13, 't': 9, 'v': 11,
-          '\\': 92, "'": 39, '"': 34}
 
 
 def state_dir(home):
     return Path(home) / '.local/state/agent-check'
-
-
-def record_file(home):
-    return state_dir(home) / 'backups/last.json'
 
 
 @contextmanager
@@ -111,28 +99,8 @@ def managed_command(text):
     return None
 
 
-def known_runner(home, runner, source):
-    if not Path(runner).is_absolute():
-        return False
-    path = Path(runner).resolve()
-    if path == (ROOT / 'run-check.py').resolve():
-        return True
-    if source and path == Path(source).with_suffix('.py').resolve():
-        return True
-    for record in reversed(load_records(home)):
-        _, backup, _, _ = parse_record(record, record_file(home))
-        previous_source = record.get('source')
-        if previous_source is None:
-            saved = read_file(backup)
-            previous_source = decode_legacy(saved.data) if saved else None
-        if (isinstance(previous_source, str) and previous_source.startswith('/')
-                and previous_source.endswith(LEGACY_SUFFIX)
-                and path == Path(previous_source).with_suffix('.py').resolve()):
-            return True
-    return False
-
-
-def refresh_guidance(home, source):
+def refresh_guidance(home):
+    """Re-render an existing managed block that names this checkout's runner."""
     path = home / check_env.CHECK_GUIDANCE
     try:
         previous = read_file(path)
@@ -143,8 +111,9 @@ def refresh_guidance(home, source):
             return
         check_markers(old, path)
         command = managed_command(old)
-        if command is None or not known_runner(home, command[1], source):
-            raise RuntimeError('the managed block names an unrecognized runner')
+        if command is None or Path(command[1]).resolve() != (ROOT / 'run-check.py').resolve() \
+                or not Path(command[1]).is_absolute():
+            raise RuntimeError('the managed block names another runner')
         python = Path(command[0])
         if not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
             raise RuntimeError(f'interpreter {python} is not an absolute executable')
@@ -177,145 +146,6 @@ def command_path(directory):
     """The agent-check entry in directory. The directory is resolved once, aliases included;
     the entry itself is not, so a symlinked command is still seen as one."""
     return Path(os.path.realpath(Path(directory).expanduser())) / 'agent-check'
-
-
-def _unescape(word):
-    """Bash %q's backslash form back to text; anything else is not ours."""
-    out, i = [], 0
-    while i < len(word):
-        if word[i] == '\\' and i + 1 < len(word):
-            out.append(word[i + 1])
-            i += 2
-        else:
-            out.append(word[i])
-            i += 1
-    return ''.join(out)
-
-
-def _unescape_ansi_c(word):
-    """Bash %q's $'...' form (used for control characters) back to a path, decoded as data with
-    filesystem byte semantics; None for anything %q does not write."""
-    if len(word) < 3 or not word.startswith("$'") or not word.endswith("'"):
-        return None
-    body, out, i = word[2:-1], bytearray(), 0
-    while i < len(body):
-        char = body[i]
-        if char == "'":
-            return None
-        if char != '\\':
-            out += os.fsencode(char)
-            i += 1
-            continue
-        escape = body[i + 1:i + 2]
-        if escape in ANSI_C:
-            out.append(ANSI_C[escape])
-            i += 2
-        elif escape and escape in string.octdigits:
-            end = i + 1
-            while end < len(body) and end < i + 4 and body[end] in string.octdigits:
-                end += 1
-            out.append(int(body[i + 1:end], 8) & 0xFF)
-            i = end
-        elif escape == 'x':
-            end = i + 2
-            while end < len(body) and end < i + 4 and body[end] in string.hexdigits:
-                end += 1
-            if end == i + 2:
-                return None
-            out.append(int(body[i + 2:end], 16))
-            i = end
-        else:
-            return None
-    return os.fsdecode(bytes(out))
-
-
-def decode_legacy(data):
-    """The legacy source named in the wrapper bytes, read as data."""
-    try:
-        shebang, line, *rest = data.decode().split('\n')
-    except (UnicodeDecodeError, ValueError):
-        return None
-    if rest != [''] or not shebang.startswith('#!') or not line.startswith('exec ') or not line.endswith(' "$@"'):
-        return None
-    words = line[len('exec '):-len(' "$@"')]
-    quoted = subprocess.run(['bash', '-c', 'printf %q "$1"', '_', shebang[2:]],
-                            capture_output=True, text=True, check=True).stdout
-    if not words.startswith(quoted + ' '):
-        return None
-    rest_word = words[len(quoted) + 1:]
-    source = _unescape_ansi_c(rest_word) if rest_word.startswith("$'") else _unescape(rest_word)
-    if source is None or not source.startswith('/') or not source.endswith(LEGACY_SUFFIX):
-        return None
-    return source
-
-
-def legacy_source(target, original):
-    """Recognise legacy wrappers only at agent-config's install path, byte for byte."""
-    source = decode_legacy(original.data)
-    return source if source is not None and generated(source, target.parent) == original.data else None
-
-
-def legacy_target(home, data=None):
-    return (Path(data or os.environ.get('XDG_DATA_HOME') or Path(home) / '.local/share')
-            / 'agent-config/bin/agent-check')
-
-
-def load_records(home):
-    """The upgrade history, oldest first. The single record agent-check wrote before
-    version 2 reads as a one-entry history."""
-    path = record_file(home)
-    if not path.exists():
-        return []
-    data = json.loads(path.read_text())
-    if isinstance(data, dict) and 'records' not in data:
-        return [data]
-    if isinstance(data, dict) and data.get('version') == 2 and isinstance(data['records'], list):
-        return data['records']
-    raise RuntimeError(f'unreadable rollback record: {path}')
-
-
-def save_records(home, records):
-    """Replace the history atomically; an empty history removes the file."""
-    path = record_file(home)
-    if not records:
-        path.unlink(missing_ok=True)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix='.last.json.', dir=path.parent)
-    try:
-        with os.fdopen(fd, 'w') as handle:
-            handle.write(json.dumps({'version': 2, 'records': records}) + '\n')
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-
-
-def parse_record(record, path):
-    """original, backup and installed as absolute paths, plus the destination's prior state.
-    agent-check's first installer recorded no state; its rollback contract was 'absent'."""
-    if not isinstance(record, dict):
-        raise RuntimeError(f'malformed rollback record in {path}')
-    values = []
-    for key in ('original', 'backup', 'installed'):
-        if not isinstance(record.get(key), str):
-            raise RuntimeError(f'rollback record in {path} lacks a valid {key!r}')
-        values.append(Path(record[key]))
-    old_prior = 'in_place' if record.get('in_place') else 'ours' if record.get('keep_installed') else 'absent'
-    prior = record.get('prior', old_prior)
-    if prior not in PRIOR:
-        raise RuntimeError(f'rollback record in {path} has an unknown prior state {prior!r}')
-    original, backup, installed = values
-    if not all(value.is_absolute() for value in values):
-        raise RuntimeError(f'rollback record in {path} has a relative path, written by an older installer; '
-                           f'restore {backup} to {original} by hand')
-    if (original == installed) != (prior == 'in_place'):
-        raise RuntimeError(f'rollback record in {path} has inconsistent command paths')
-    repair = record.get('repaired_mode')
-    if repair is not None and (prior != 'ours' or not isinstance(repair, list) or len(repair) != 2
-                               or any(type(mode) is not int or not 0 <= mode <= 0o7777 for mode in repair)):
-        raise RuntimeError(f'rollback record in {path} has invalid repaired modes')
-    return original, backup, installed, prior
 
 
 @dataclass(frozen=True)
@@ -358,7 +188,7 @@ def read_file(path):
 
 def require_current(path, expected):
     if read_file(path) != expected:
-        raise RuntimeError(f'{path} changed during install or rollback')
+        raise RuntimeError(f'{path} changed during install')
 
 
 def change_mode(path, previous, mode):
@@ -477,20 +307,21 @@ def on_path(directory):
                for entry in path.split(os.pathsep))
 
 
-def install(home=None, bin_dir=None, data=None, *, refresh=True):
+def install(home=None, bin_dir=None, *, refresh=True):
     home = Path(home or Path.home()).resolve()
     default = command_path(home / '.local/bin')
     target = command_path(bin_dir) if bin_dir else default
-    legacy = command_path(legacy_target(home, data).parent)
     with installer_lock(home):
-        source = _install(home, target, legacy)
-        if refresh and target in (default, legacy):
-            refresh_guidance(home, source)
+        _install(target)
+        if refresh and target == default:
+            refresh_guidance(home)
         if not on_path(target.parent):
             print(f'install-checks: warning: {target.parent} is not on PATH', file=sys.stderr)
-            if target != legacy and read_file(legacy) is not None:
-                print(f'install-checks: kept {legacy} so a command stays available; add '
-                      f'{target.parent} to PATH and rerun to finish the upgrade', file=sys.stderr)
+        else:
+            found = shutil.which('agent-check')
+            if found and os.path.realpath(found) != os.path.realpath(target):
+                print(f'install-checks: warning: {found} comes before {target} on PATH, so '
+                      '`agent-check` runs that one; remove it if it is an old copy', file=sys.stderr)
     return target
 
 
@@ -509,70 +340,31 @@ def smoke(target):
         raise RuntimeError(f'installed command {target} could not run a check ({detail})')
 
 
-def _install(home, target, legacy):
+def _install(target):
     target.parent.mkdir(parents=True, exist_ok=True)
     wanted = generated(ROOT / 'run-check.sh', target.parent)
-    in_place = target == legacy
     previous = read_file(target)
-    original = previous if in_place else read_file(legacy)
-    source = None
-    if original is not None and original.data != wanted:
-        source = legacy_source(legacy, original)
-        if source is None:
-            raise RuntimeError(f'refusing to move an unrelated command: {legacy}')
-    if previous is None:
-        prior = 'absent'
-    elif previous.data == wanted:
-        prior = 'ours'
-    elif in_place:
-        prior = 'in_place'
-    else:
+    if previous is not None and previous.data != wanted:
         raise RuntimeError(f'refusing to replace an unrelated command: {target}')
-
     mode = None
-    if prior == 'ours' and not os.access(target, os.X_OK):
+    if previous is not None and not os.access(target, os.X_OK):
         mode = previous.mode | stat.S_IXUSR
     with Publication() as publication:
-        # Moving the old command aside while the new one is off PATH would leave none to run.
-        retire = prior == 'in_place' or (not in_place and original is not None and on_path(target.parent))
-        if not retire:
-            records = load_records(home)
-            try:
-                install_command(publication, target, wanted, prior, previous, mode)
-                smoke(target)
-            except BaseException as error:
-                recover(home, records, publication, target, previous, legacy, read_file(legacy), mode, error)
-                raise
-            return source
-
-        records = load_records(home)
-        backup = save_backup(record_file(home).parent, 'agent-check', original)
-        record = {'original': str(legacy), 'backup': str(backup), 'installed': str(target), 'prior': prior}
-        if mode is not None:
-            record['repaired_mode'] = [previous.mode, mode]
-        if source is not None:
-            record['source'] = source
         try:
-            # Record the recovery state before touching either live command.
-            save_records(home, records + [record])
-            install_command(publication, target, wanted, prior, previous, mode)
+            install_command(publication, target, wanted, previous, mode)
             smoke(target)
-            if not in_place:
-                require_current(legacy, original)
-                legacy.unlink()
         except BaseException as error:
-            recover(home, records, publication, target, previous, legacy, original, mode, error)
+            recover(publication, target, previous, mode, error)
             raise
-    return source
 
 
-def install_command(publication, target, wanted, prior, previous, mode):
-    if prior == 'ours':
+def install_command(publication, target, wanted, previous, mode):
+    if previous is not None:  # Already this wrapper: at most its execute bit needs repair.
         if mode is not None:
             change_mode(target, previous, mode)
         expected = previous.identity
     else:
-        publication.write(target, wanted, 0o755, previous)
+        publication.write(target, wanted, 0o755)
         expected = publication.identity
     installed = read_file(target)
     if (installed is None or installed.identity != expected or installed.data != wanted
@@ -580,94 +372,30 @@ def install_command(publication, target, wanted, prior, previous, mode):
         raise RuntimeError(f'installed command is not executable or changed during publication: {target}')
 
 
-def recover(home, records, publication, target, previous, legacy, original, mode, error):
-    """Undo changes we own before retirement. Keep the record if restoration cannot finish."""
+def recover(publication, target, previous, mode, error):
+    """Undo what this attempt changed: remove a command it created, restore a mode it repaired."""
     try:
-        if target != legacy and read_file(legacy) != original:
-            # The unlink may have completed before an interrupt was raised. Keep the new
-            # command and its rollback data. An unexpected new original is a conflict too.
-            return
         if isinstance(error, FileExistsError) and previous is None and not publication.owns(target):
-            save_records(home, records)
-            return
+            return  # Someone else created it meanwhile: theirs.
         installed = read_file(target)
         if publication.owns(target):
-            if previous is None:
-                target.unlink()
-            else:
-                with Publication() as restored:
-                    restored.write(target, previous.data, previous.mode, installed)
+            target.unlink()
         elif mode is not None and installed == FileState(previous.data, mode, previous.identity):
             change_mode(target, installed, previous.mode)
-        elif installed != previous:
-            return
-        save_records(home, records)
     except BaseException:
         pass
 
 
-def rollback(home=None, bin_dir=None):
-    """Undo the newest upgrade after validating both command paths and the saved wrapper."""
-    home = Path(home or Path.home()).resolve()
-    with installer_lock(home):
-        return _rollback(home, bin_dir)
-
-
-def _rollback(home, bin_dir):
-    records = load_records(home)
-    if not records:
-        raise RuntimeError(f'nothing to roll back: {record_file(home)} is missing')
-    record = records[-1]
-    original, backup, installed, prior = parse_record(record, record_file(home))
-    if bin_dir is not None and command_path(bin_dir) != installed:
-        raise RuntimeError(f'--bin-dir {bin_dir} does not match the newest recorded upgrade, {installed}')
-    current = read_file(original)
-    replacement = current if original == installed else read_file(installed)
-    saved = read_file(backup)
-    if saved is None:
-        raise RuntimeError(f'backup missing: {backup}')
-    restored = current is not None and (current.data, current.mode) == (saved.data, saved.mode)
-
-    if original != installed and current is not None and not restored:
-        raise RuntimeError(f'refusing to overwrite {original}: it changed since the upgrade; '
-                           'move it aside and rerun --rollback')
-    if replacement is not None and not (original == installed and restored):
-        if replacement.data != generated(ROOT / 'run-check.sh', installed.parent):
-            raise RuntimeError(f'refusing to change an unrelated command: {installed}; '
-                               'move it aside and rerun --rollback')
-    if prior == 'ours' and replacement is None:
-        raise RuntimeError(f'refusing to roll back: {installed}, present before the upgrade, is missing')
-
-    if not restored:
-        with Publication() as publication:
-            publication.write(original, saved.data, saved.mode, current)
-    if prior == 'absent' and replacement is not None:
-        require_current(installed, replacement)
-        installed.unlink()
-    repair = record.get('repaired_mode')
-    if repair is not None and replacement.mode == repair[1]:
-        change_mode(installed, replacement, repair[0])
-    save_records(home, records[:-1])
-    return original
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--bin-dir', help='directory for the agent-check command (default ~/.local/bin); '
-                        'with --rollback, the directory the newest upgrade must have used')
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--guidance', action='store_true',
-                      help='install guidance after the explicit CHECK_CAPTURE live gate has passed')
-    mode.add_argument('--rollback', action='store_true',
-                      help='undo the newest upgrade: restore the agent-config wrapper it moved aside')
+    parser.add_argument('--bin-dir', help='directory for the agent-check command (default ~/.local/bin)')
+    parser.add_argument('--guidance', action='store_true',
+                        help="also write Claude Code's managed check guidance (~/.claude/rules/agent-checks.md)")
     args = parser.parse_args()
     try:
-        if args.rollback:
-            print(f'restored {rollback(bin_dir=args.bin_dir)}')
-        else:
-            print(install(bin_dir=args.bin_dir, refresh=not args.guidance))
-            if args.guidance:
-                print(install_guidance())
-    except (RuntimeError, OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
+        print(install(bin_dir=args.bin_dir, refresh=not args.guidance))
+        if args.guidance:
+            print(install_guidance())
+    except (RuntimeError, OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f'install-checks: {error}', file=sys.stderr)
         raise SystemExit(1)

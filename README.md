@@ -89,10 +89,8 @@ that the guidance still names the old checkout until the `--guidance` step repoi
 To **uninstall**: check and remove `~/.local/bin/agent-check` as above, and delete the managed block
 (both marker lines and everything between them) from `~/.claude/rules/agent-checks.md`, or the file
 if nothing else is in it. Optionally delete `~/.cache/agent-check` (test-duration hints) and, once
-you no longer need `--rollback` or the saved guidance versions, `~/.local/state/agent-check`.
+you no longer need the saved guidance versions, `~/.local/state/agent-check`.
 
-If you used the author's earlier agent-config toolkit, see
-[docs/upgrading-from-agent-config.md](docs/upgrading-from-agent-config.md).
 
 ## Usage
 
@@ -152,11 +150,9 @@ else is internal.
 
 | Module | Supported names |
 | --- | --- |
-| `check_env` | `BLOCKED`, `Unavailable`, `check_command(python=None)`, `guidance(python=None)`, `status(code, blocked_exit=None)`, `scratch(env=None, outside=None)`, `command(argv, cwd, env=None)` |
+| `check_env` | `BLOCKED`, `CHECK_GUIDANCE`, `Unavailable`, `check_command(python=None)`, `guidance(python=None)`, `status(code, blocked_exit=None)`, `scratch(env=None, outside=None)`, `command(argv, cwd, env=None)` |
 | `check_run` | `run(argv, *, cwd, timeout, log, tail, nested, blocked_exit, grace)`, `Cancelled` |
 | `procgroup` | `run(argv, *, input, timeout, grace, signals, interrupt, on_cleanup_error, **popen)`, `delivered(argv, *, timeout, **options)`, `CleanupError` |
-| `harness_config` | `ENV_ALLOWLIST`, `CLAUDE_FLAGS`, `CHECK_GUIDANCE`, `base_env(*passthrough, **extra)`, `claude_env(**extra)`, `claude_settings(*, exclude_check_guidance=False, **extra)` |
-| `config_edit` | `json_object(text)`, `toml()`, `TABLE`, `write(path, old, new, backups, label)` |
 
 `INSTALLER_CAPABILITIES` lists, one per line, installer behaviours other installers may probe
 for; `refresh-managed-guidance` means a plain install refreshes an existing managed guidance

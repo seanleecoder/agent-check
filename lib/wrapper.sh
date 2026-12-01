@@ -5,7 +5,8 @@
 # place, so edits to it need no reinstall.
 #
 # agent-config's toolkit/lib/portable.sh keeps an identical copy for its own
-# hooks and shims; install-checks.py recognises wrappers either one generated.
+# hooks and shims. The output must not change: install-checks.py recognises an
+# installed command as its own by regenerating these exact bytes.
 install_bash_wrapper() {  # install_bash_wrapper <script> <installed-path>
   local bash_bin; bash_bin=$(command -v bash) || return 1
   # Writing over the script itself would leave a wrapper that execs itself.
