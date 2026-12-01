@@ -10,6 +10,9 @@ TOOLKIT = Path(__file__).resolve().parents[1]
 GUIDANCE_TEMPLATE = TOOLKIT / 'check-guidance.md.in'
 # A missing prerequisite, distinct from a failed check. Only our own runners use it.
 BLOCKED = 125
+# Where install-checks.py writes Claude Code's managed check guidance, relative to HOME.
+# Tools that launch Claude without the guidance exclude this file.
+CHECK_GUIDANCE = '.claude/rules/agent-checks.md'
 
 
 class Unavailable(RuntimeError):

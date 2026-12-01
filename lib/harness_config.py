@@ -12,7 +12,7 @@ ENV_ALLOWLIST = ('HOME', 'PATH', 'PREFIX', 'TMPDIR', 'LANG', 'USER', 'ANDROID_RO
                  'LD_LIBRARY_PATH', 'SSL_CERT_FILE', 'SSL_CERT_DIR')
 CLAUDE_FLAGS = ('--permission-mode', 'dontAsk', '--no-chrome')
 # Relative to HOME: install-checks.py writes it, writers without Bash exclude it.
-CHECK_GUIDANCE = '.claude/rules/agent-checks.md'
+CHECK_GUIDANCE = '.claude/rules/agent-checks.md'  # Kept until consumers read check_env.CHECK_GUIDANCE.
 
 
 def base_env(*passthrough, **extra):

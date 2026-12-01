@@ -47,6 +47,9 @@ class CheckEnv(unittest.TestCase):
         self.assertEqual(text.count(command), 1)
         self.assertNotIn('__CHECK_COMMAND__', text)
 
+    def test_guidance_path_is_the_installers(self):
+        self.assertEqual(check_env.CHECK_GUIDANCE, '.claude/rules/agent-checks.md')
+
     def test_status_names(self):
         self.assertEqual(check_env.status(0), 'passed')
         self.assertEqual(check_env.status(125), 'failed')

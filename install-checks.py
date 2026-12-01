@@ -29,7 +29,6 @@ import time
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'lib'))
 import check_env  # noqa: E402
-import harness_config  # noqa: E402
 
 # Kept from agent-config so an existing managed block is recognised and replaced.
 BEGIN = '<!-- agent-config:checks:start -->'
@@ -94,7 +93,7 @@ def update_rule(home, path, previous, text):
 def install_guidance(home=None):
     """Explicitly write the Claude managed block under the installer lock."""
     home = Path(home or Path.home()).resolve()
-    path = home / harness_config.CHECK_GUIDANCE
+    path = home / check_env.CHECK_GUIDANCE
     with installer_lock(home):
         previous = read_file(path)
         old = previous.data.decode('utf-8') if previous else ''
@@ -134,7 +133,7 @@ def known_runner(home, runner, source):
 
 
 def refresh_guidance(home, source):
-    path = home / harness_config.CHECK_GUIDANCE
+    path = home / check_env.CHECK_GUIDANCE
     try:
         previous = read_file(path)
         if previous is None:

@@ -24,7 +24,6 @@ import weakref
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'lib'))
 import check_env  # noqa: E402
-import harness_config  # noqa: E402
 
 
 def load(name, file):
@@ -990,7 +989,7 @@ class Checks(unittest.TestCase):
         codex.parent.mkdir()
         codex.write_text('Existing user instructions.\n')
         installer.install_guidance(self.root)
-        rule = self.root / harness_config.CHECK_GUIDANCE
+        rule = self.root / check_env.CHECK_GUIDANCE
         first = rule.read_text()
         installer.install_guidance(self.root)
         self.assertEqual(rule.read_text(), first)
@@ -1004,7 +1003,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(rule.read_text(), 'User-owned rule\n')
 
     def test_guidance_preserves_other_content_and_rejects_malformed_markers(self):
-        rule = self.root / harness_config.CHECK_GUIDANCE
+        rule = self.root / check_env.CHECK_GUIDANCE
         rule.parent.mkdir(parents=True)
         installer.install_guidance(self.root)
         rule.write_text('Existing instructions.\n' + rule.read_text() + '\nTrailing instructions.\n')
@@ -1458,7 +1457,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('not allowed with argument', result.stderr)
         self.assertEqual(self.legacy.read_bytes(), old)
-        self.assertFalse((self.home / harness_config.CHECK_GUIDANCE).exists())
+        self.assertFalse((self.home / check_env.CHECK_GUIDANCE).exists())
         self.assertFalse(installer.state_dir(self.home).exists())
 
     def test_interrupt_at_retirement_preserves_the_correct_state(self):
@@ -1552,7 +1551,7 @@ class Installer(unittest.TestCase):
 
     def test_default_install_refreshes_only_an_owned_managed_rule(self):
         self.old_wrapper('old checkout')
-        rule = self.home / harness_config.CHECK_GUIDANCE
+        rule = self.home / check_env.CHECK_GUIDANCE
         rule.parent.mkdir(parents=True)
         interpreter = self.home / 'stable python'
         interpreter.symlink_to(sys.executable)
