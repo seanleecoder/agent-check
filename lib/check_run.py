@@ -66,7 +66,8 @@ def run(argv, *, cwd=None, timeout=900, log=None, tail=20, nested=False, blocked
     try:
         command, child_env = check_env.command(argv, cwd)
         if log:
-            handle = Path(log).open('wb')
+            # A new log is private: it holds whatever the check prints. An existing one keeps its mode.
+            handle = os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb')
         result = procgroup.run(command, cwd=cwd, env=child_env, timeout=timeout, grace=grace,
                                stdout=handle, stderr=subprocess.STDOUT if handle else None,
                                signals=(signal.SIGINT, signal.SIGTERM, signal.SIGHUP),

@@ -23,7 +23,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(check_env.GUIDANCE_TEMPLATE, ROOT / 'check-guidance.md.in')
 
     def test_installer_capability_line(self):
-        """agent-config's installer probes this exact line before relying on the refresh."""
+        """Other installers that manage the same guidance probe this exact line before relying on it."""
         self.assertIn('refresh-managed-guidance', (ROOT / 'INSTALLER_CAPABILITIES').read_text().split('\n'))
 
     def test_each_module_imports_alone_under_isolated_startup(self):

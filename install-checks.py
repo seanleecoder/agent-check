@@ -23,6 +23,12 @@ import sys
 import tempfile
 import time
 
+if sys.version_info < (3, 11):  # The guidance names this interpreter: it must run agent-check.
+    print(f'install-checks: Python 3.11+ required; {sys.executable} is '
+          f'{sys.version_info[0]}.{sys.version_info[1]}. Run this installer with python3.11 or newer.',
+          file=sys.stderr)
+    raise SystemExit(1)
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'lib'))
 import check_env  # noqa: E402

@@ -11,6 +11,7 @@ if sys.version_info < (3, 11):  # Before importing the library, which needs 3.11
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'lib'))
+import check_env  # noqa: E402
 import check_run  # noqa: E402
 
 # Cleanup grace for every check: check-unittest.py gives its workers 3 s after SIGTERM
@@ -27,6 +28,7 @@ def exit_code(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version', action='version', version=f'agent-check {check_env.VERSION}')
     parser.add_argument('--log', help='capture output here, then display its tail')
     parser.add_argument('--tail', type=int, default=20)
     parser.add_argument('--timeout', type=float, default=900)

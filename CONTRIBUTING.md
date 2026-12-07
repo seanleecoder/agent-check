@@ -22,7 +22,18 @@ a Termux device as well; say in the pull request where you ran it.
 - `lib/wrapper.sh` must keep generating byte-for-byte the wrappers that older installs contain;
   the installer recognises them that way. Do not change `install_bash_wrapper`'s output.
 - The installer never replaces a command it did not generate.
-- The `lib/` names listed in the README are a contract with other checkouts; call out changes to
-  them in the release notes.
+- The `lib/` names listed in the README are a contract with other checkouts. Record every change to
+  them, and to the command line, in [CHANGELOG.md](CHANGELOG.md) under the unreleased version.
+
+## Releasing (maintainers)
+
+1. Set `check_env.VERSION` and the newest CHANGELOG.md heading to the new version, with the date
+   (a test keeps them equal); list breaking changes under **Breaking**.
+2. Open a pull request; the CI matrix must pass on its final commit. Rerun it until it has passed
+   three times in a row, to catch flaky tests.
+3. Run the offline suite on a Termux device, and the opt-in `CHECK_CAPTURE=1` live test.
+4. Merge, then tag the merge commit `vX.Y.Z` (annotated) and push only that tag:
+   `git push origin vX.Y.Z`. Never move a published tag.
+5. Create the GitHub Release from the tag, with the CHANGELOG section as its notes.
 
 Contributions are accepted under the [MIT license](LICENSE).

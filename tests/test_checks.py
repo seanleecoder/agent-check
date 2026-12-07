@@ -697,6 +697,85 @@ class Checks(unittest.TestCase):
             self.assertIn('passed (exit 0)', stderr)
             self.assertEqual(len((self.root / 'check log.txt').read_text()), len('first\n') + 262145)
 
+    def test_version_matches_the_changelog_and_does_not_capture_the_check(self):
+        result = self.cli('--version')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f'agent-check {check_env.VERSION}\n')
+        newest = next(line for line in (ROOT / 'CHANGELOG.md').read_text().splitlines() if line.startswith('## '))
+        self.assertTrue(newest.startswith(f'## {check_env.VERSION} '), newest)
+        forwarded = self.cli('--', sys.executable, '-c', 'import sys; print(sys.argv[1:])', '--version')
+        self.assertEqual(forwarded.returncode, 0, forwarded.stderr)
+        self.assertEqual(forwarded.stdout, "['--version']\n")
+
+    def test_a_new_log_is_private_and_an_existing_log_keeps_its_mode(self):
+        fresh, existing = self.root / 'fresh.log', self.root / 'existing.log'
+        existing.write_text('old\n')
+        existing.chmod(0o644)
+        for log in (fresh, existing):
+            # A permissive umask, as on most desktops: the mode must not depend on it.
+            result = subprocess.run([sys.executable, '-B', str(RUN), '--log', str(log), '--', sys.executable, '-c',
+                                     'print("secret")'], cwd=self.root, text=True, capture_output=True, timeout=15,
+                                    umask=0o022)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(log.read_text(), 'secret\n')
+        self.assertEqual(stat.S_IMODE(fresh.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(existing.stat().st_mode), 0o644)
+
+    def test_a_project_pythonpath_cannot_shadow_the_wrappers_imports(self):
+        shadow = self.root / 'shadow'
+        shadow.mkdir()
+        (shadow / 'argparse.py').write_text('raise SystemExit("SHADOWED_ARGPARSE")\n')
+        env = {**os.environ, 'PYTHONPATH': str(shadow)}
+        child = [sys.executable, '-c', 'import os; print(os.environ["PYTHONPATH"])']
+        control = subprocess.run([sys.executable, '-B', str(RUN), '--', *child], cwd=self.root, env=env,
+                                 text=True, capture_output=True, timeout=15)
+        self.assertIn('SHADOWED_ARGPARSE', control.stderr)  # the unisolated control is shadowed
+        result = subprocess.run([shutil.which('bash'), str(ROOT / 'run-check.sh'), '--', *child], cwd=self.root,
+                                env=env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f'{shadow}\n')  # the check still inherits PYTHONPATH
+
+    def test_entrypoints_refuse_python_older_than_311_before_doing_anything(self):
+        home = self.root / 'home'
+        home.mkdir()
+        for name, code, message in (('install-checks.py', 1, 'install-checks: Python 3.11+ required'),
+                                    ('check-unittest.py', check_env.BLOCKED, 'blocked: Python 3.11+ required')):
+            with self.subTest(name):
+                # The startup path an old interpreter takes: 3.9 also lacks sys.orig_argv.
+                code_text = ('import runpy, sys\n'
+                             'sys.version_info = (3, 9, 6, "final", 0)\n'
+                             'del sys.orig_argv\n'
+                             f'sys.argv = [{str(ROOT / name)!r}, "--guidance", "tests"]\n'
+                             f'runpy.run_path({str(ROOT / name)!r}, run_name="__main__")\n')
+                result = subprocess.run([sys.executable, '-B', '-I', '-c', code_text], cwd=self.root,
+                                        env={**os.environ, 'HOME': str(home)}, text=True, capture_output=True,
+                                        timeout=15)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+        self.assertEqual(list(home.iterdir()), [])
+
+    @unittest.skipUnless(sys.version_info >= (3, 12), 'unittest durations need Python 3.12')
+    def test_unittest_durations_rank_real_tests_serially_and_in_parallel(self):
+        tests = self.root / 'durations'
+        tests.mkdir()
+        for name, seconds in (('slowest', .3), ('slower', .2), ('quick', .01)):
+            (tests / f'test_{name}.py').write_text(
+                f'import time, unittest\nclass {name.title()}(unittest.TestCase):\n'
+                f' def test_{name}(self): time.sleep({seconds})\n')
+        env = {**os.environ, 'TMPDIR': str(self.root), 'XDG_CACHE_HOME': str(self.root / 'cache')}
+        command = ['--', sys.executable, '-B', str(ROOT / 'check-unittest.py'), str(tests), '--durations', '2']
+        for jobs in ('1', '3'):
+            with self.subTest(jobs=jobs):
+                result = self.cli(*command, '--jobs', jobs, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ranking = result.stderr.split('Slowest test durations', 1)[1]
+                self.assertLess(ranking.index('test_slowest'), ranking.index('test_slower'), ranking)
+                self.assertNotIn('test_quick', ranking)
+        rejected = self.cli(*command[:-1], '-1', env=env)
+        self.assertEqual(rejected.returncode, 2, rejected.stderr)
+        self.assertIn('--durations must be 0', rejected.stderr)
+
     def test_blocked_is_a_declared_exit_code_never_a_guess(self):
         tests = self.root / 'tests'
         tests.mkdir()
@@ -1129,6 +1208,20 @@ class Installer(unittest.TestCase):
         python.write_text(f'#!{bash}\nexit {sibling_exit}\n')
         python.chmod(0o755)
         return directory
+
+    def test_guidance_cli_installs_the_command_and_the_rule(self):
+        result = self.cli('--guidance')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rule = self.home / check_env.CHECK_GUIDANCE
+        self.assertEqual(result.stdout.splitlines(), [str(self.target), str(rule)])
+        self.assertEqual(self.run_command(self.target).returncode, 9)
+        text = rule.read_text()
+        self.assertEqual((text.count(installer.BEGIN), text.count(installer.END)), (1, 1))
+        self.assertIn(f"-B {ROOT / 'run-check.py'} -- COMMAND ARGUMENTS", text)
+        self.assertEqual(stat.S_IMODE(rule.stat().st_mode), 0o600)
+        again = self.cli('--guidance')
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(rule.read_text(), text)
 
     def test_an_install_that_cannot_start_a_check_is_undone(self):
         """No supported Python beside Bash or on PATH: a new command is removed, a repaired mode restored."""

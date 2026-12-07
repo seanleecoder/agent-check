@@ -6,6 +6,8 @@ import shutil
 import sys
 import tempfile
 
+# The release, kept equal to the newest CHANGELOG.md heading and the release tag.
+VERSION = '0.2.0'
 TOOLKIT = Path(__file__).resolve().parents[1]
 GUIDANCE_TEMPLATE = TOOLKIT / 'check-guidance.md.in'
 # A missing prerequisite, distinct from a failed check. Only our own runners use it.
@@ -20,7 +22,7 @@ class Unavailable(RuntimeError):
 
 
 def check_command(python=None):
-    """The one spelling of the wrapper that installed guidance and consensus prompts name."""
+    """The one spelling of the wrapper that installed guidance and other tools' prompts name."""
     return shlex.join([python or sys.executable, '-B', str(TOOLKIT / 'run-check.py')])
 
 
