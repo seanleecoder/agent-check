@@ -4,7 +4,7 @@ agent-check follows [Semantic Versioning](https://semver.org). While the version
 minor release may change the command-line contract or the supported library surface (the
 README's Library table); every such change is listed here under **Breaking**.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-07)
 
 agent-check narrows to the check wrapper, its unittest runner and the library those use.
 
