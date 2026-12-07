@@ -3,8 +3,8 @@
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through this repository's **Security** tab
-(**Report a vulnerability**), not in a public issue. Include the version or commit, your
-platform, and the steps that reproduce the problem.
+(**Report a vulnerability**), not in a public issue. Include the version
+(`agent-check --version`) or commit, your platform, and the steps that reproduce the problem.
 
 ## What agent-check protects, and what it does not
 

@@ -6,10 +6,15 @@ import shutil
 import sys
 import tempfile
 
+# The release, kept equal to the newest CHANGELOG.md heading and the release tag.
+VERSION = '0.2.0'
 TOOLKIT = Path(__file__).resolve().parents[1]
 GUIDANCE_TEMPLATE = TOOLKIT / 'check-guidance.md.in'
 # A missing prerequisite, distinct from a failed check. Only our own runners use it.
 BLOCKED = 125
+# Where install-checks.py writes Claude Code's managed check guidance, relative to HOME.
+# Tools that launch Claude without the guidance exclude this file.
+CHECK_GUIDANCE = '.claude/rules/agent-checks.md'
 
 
 class Unavailable(RuntimeError):
@@ -17,7 +22,7 @@ class Unavailable(RuntimeError):
 
 
 def check_command(python=None):
-    """The one spelling of the wrapper that installed guidance and consensus prompts name."""
+    """The one spelling of the wrapper that installed guidance and other tools' prompts name."""
     return shlex.join([python or sys.executable, '-B', str(TOOLKIT / 'run-check.py')])
 
 

@@ -1,9 +1,7 @@
 """Run one explicit check, preserving its result even when displaying a log tail."""
 import argparse
 import math
-import os
 from pathlib import Path
-import re
 import sys
 
 if sys.version_info < (3, 11):  # Before importing the library, which needs 3.11.
@@ -16,51 +14,34 @@ sys.path.insert(0, str(ROOT / 'lib'))
 import check_env  # noqa: E402
 import check_run  # noqa: E402
 
-# The one launcher spelling recognised for the bundled runner: python, python3 or python3.N,
-# then only these no-argument flags (combinable) or -W/-X with an argument, then the script.
-LAUNCHER = re.compile(r'python(3(\.\d+)?)?')
-FLAGS = set('BEIsSuOqbdvx')
-# The coordinator gives its workers 3 s after SIGTERM (check-unittest.py STOP_GRACE), then
-# removes its scratch; the default 3 s would kill it before that.
-RUNNER_GRACE = 5
+# Cleanup grace for every check: check-unittest.py gives its workers 3 s after SIGTERM
+# (STOP_GRACE), then removes its scratch, and other coordinators may need the same.
+GRACE = 5
 
 
-def bundled_runner(command, cwd):
-    """True when command runs this checkout's check-unittest.py directly, whose exit 125
-    means blocked. Anything else, including any doubt, is an ordinary command."""
-    if not LAUNCHER.fullmatch(os.path.basename(command[0])):
-        return False
-    args = iter(command[1:])
-    for arg in args:
-        if arg in ('-W', '-X'):
-            next(args, None)
-        elif arg.startswith(('-W', '-X')) and len(arg) > 2:
-            continue
-        elif arg.startswith('-') and len(arg) > 1:
-            if not set(arg[1:]) <= FLAGS:
-                return False
-        else:
-            try:
-                return os.path.samefile(Path(cwd) / arg, ROOT / 'check-unittest.py')
-            except OSError:
-                return False
-    return False
+def exit_code(text):
+    code = int(text)
+    if not 1 <= code <= 255:
+        raise ValueError(text)
+    return code
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version', action='version', version=f'agent-check {check_env.VERSION}')
     parser.add_argument('--log', help='capture output here, then display its tail')
     parser.add_argument('--tail', type=int, default=20)
     parser.add_argument('--timeout', type=float, default=900)
+    parser.add_argument('--blocked-exit', type=exit_code, metavar='CODE',
+                        help="the check's own exit code for a missing prerequisite (1-255): reported as "
+                             'blocked, not failed; check-unittest.py uses 125')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command or not math.isfinite(args.timeout) or args.timeout <= 0 or args.tail < 0:
         parser.error('supply a command after --, a finite positive timeout, and a nonnegative tail')
-    runner = bundled_runner(command, Path.cwd())
     return check_run.run(command, timeout=args.timeout, log=args.log, tail=args.tail,
-                         blocked_exit=check_env.BLOCKED if runner else None,
-                         grace=RUNNER_GRACE if runner else None)
+                         blocked_exit=args.blocked_exit, grace=GRACE)
 
 
 if __name__ == '__main__':

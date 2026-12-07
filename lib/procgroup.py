@@ -19,10 +19,17 @@ from functools import partial
 import os
 import signal
 import subprocess
+import sys
 import threading
+import time
 
 DRAIN_TIMEOUT = 0.2
 REAP_TIMEOUT = 1
+# macOS answers EPERM, not ESRCH, while a group holds only unreaped zombies; launchd reaps
+# orphans quickly, so the signal is retried this long before EPERM counts as a failure.
+ZOMBIE_RETRY = 1
+ZOMBIE_POLL = 0.02
+_DARWIN = sys.platform == 'darwin'
 # Default dispositions that ignore, stop or continue: left alone. Every other default terminates.
 NONTERMINATING = {getattr(signal, name) for name in
                   ('SIGCHLD', 'SIGURG', 'SIGWINCH', 'SIGCONT', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU')
@@ -51,6 +58,27 @@ def _die(signum):
     os._exit(128 + signum)
 
 
+def _signal_group(pgid, signum):
+    """killpg, where a group that no longer exists is already clean.
+
+    On macOS a group of zombies only is refused with EPERM until they are reaped, so EPERM
+    there is retried until the signal is delivered or the group is gone. A group that
+    still refuses after ZOMBIE_RETRY (a live process we may not signal) is a failure, as
+    EPERM is everywhere else. So is a zombie whose parent escaped the group and never
+    reaps it: escaped descendants are outside group cleanup (see the module docstring)."""
+    deadline = time.monotonic() + ZOMBIE_RETRY
+    while True:
+        try:
+            os.killpg(pgid, signum)
+            return
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            if not _DARWIN or time.monotonic() >= deadline:
+                raise
+        time.sleep(ZOMBIE_POLL)
+
+
 def _cleanup(process, grace, drain):
     errors = []
 
@@ -63,10 +91,10 @@ def _cleanup(process, grace, drain):
             errors.append(error)
 
     if grace:
-        attempt(lambda: os.killpg(process.pid, signal.SIGTERM), (ProcessLookupError,))
+        attempt(lambda: _signal_group(process.pid, signal.SIGTERM))
         attempt(lambda: process.wait(timeout=grace), (subprocess.TimeoutExpired,))
     # Always signal the group, even if the leader has already exited.
-    attempt(lambda: os.killpg(process.pid, signal.SIGKILL), (ProcessLookupError,))
+    attempt(lambda: _signal_group(process.pid, signal.SIGKILL))
     if drain:
         # An escaped descendant can retain a pipe. Never drain without a deadline.
         attempt(lambda: process.communicate(timeout=DRAIN_TIMEOUT), (subprocess.TimeoutExpired,))

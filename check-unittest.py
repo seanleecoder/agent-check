@@ -29,12 +29,17 @@ import time
 import types
 import unittest
 
+if sys.version_info < (3, 11):  # Before worker_options(), which reads sys.orig_argv (3.10+).
+    print(f'blocked: Python 3.11+ required; {sys.executable} is '
+          f'{sys.version_info[0]}.{sys.version_info[1]}', file=sys.stderr)
+    raise SystemExit(125)
+
 # Match `python -m unittest`: package imports resolve from the selected checkout.
 sys.path.insert(0, str(Path.cwd()))
 
 # check_env.BLOCKED, by value: importing lib/ would put it on the suites' import path.
 BLOCKED = 125
-# Seconds workers get after SIGTERM before they are killed; run-check.py's RUNNER_GRACE
+# Seconds workers get after SIGTERM before they are killed; run-check.py's GRACE
 # leaves room for it and the scratch removal after it.
 STOP_GRACE = 3
 
@@ -493,6 +498,8 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error('--jobs must be at least 1')
+    if args.durations is not None and args.durations < 0:
+        parser.error('--durations must be 0 (all) or more')
 
     def blocked(reason):
         """A worker also writes it as its report, so the parent counts it blocked, not failed."""

@@ -53,8 +53,9 @@ def run(argv, *, cwd=None, timeout=900, log=None, tail=20, nested=False, blocked
     so the coordinator stops scheduling work. Top-level calls give coordinators
     grace to clean their own nested sessions.
 
-    blocked_exit names a command's own blocked code (run-check.py passes BLOCKED for
-    the bundled check-unittest.py); grace overrides the cleanup grace in seconds.
+    blocked_exit names a command's own blocked code (run-check.py's --blocked-exit); it
+    matches only a normal exit, never a signal, timeout or wrapper-detected blocker.
+    grace overrides the cleanup grace in seconds.
     """
     if blocked_exit is None and nested:
         blocked_exit = check_env.BLOCKED
@@ -65,13 +66,14 @@ def run(argv, *, cwd=None, timeout=900, log=None, tail=20, nested=False, blocked
     try:
         command, child_env = check_env.command(argv, cwd)
         if log:
-            handle = Path(log).open('wb')
+            # A new log is private: it holds whatever the check prints. An existing one keeps its mode.
+            handle = os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'wb')
         result = procgroup.run(command, cwd=cwd, env=child_env, timeout=timeout, grace=grace,
                                stdout=handle, stderr=subprocess.STDOUT if handle else None,
                                signals=(signal.SIGINT, signal.SIGTERM, signal.SIGHUP),
                                interrupt=interrupt)
         code = result.returncode if result.returncode >= 0 else 128 - result.returncode
-        status = check_env.status(code, blocked_exit)
+        status = check_env.status(code, blocked_exit if result.returncode >= 0 else None)
         detail = f'exit {code}'
     except (OSError, check_env.Unavailable) as error:
         status, code, detail = 'blocked', check_env.BLOCKED, str(error)

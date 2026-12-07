@@ -425,6 +425,39 @@ print('cancelled and restored')
         self.assertIsInstance(notices[0], self.module.CleanupError)
         self.assertIn('process cleanup failed', caught.exception.__notes__)
 
+    def test_macos_eperm_for_a_zombie_only_group_is_retried_until_the_group_is_gone(self):
+        """macOS refuses killpg with EPERM while a group holds only unreaped zombies."""
+        with mock.patch.object(self.module, '_DARWIN', True), mock.patch.object(self.module, 'ZOMBIE_POLL', 0), \
+                mock.patch.object(self.module.os, 'killpg',
+                                  side_effect=[PermissionError(), PermissionError(), ProcessLookupError()]) as killpg:
+            try:
+                self.assertEqual(self.run_code('pass').returncode, 0)
+            except self.module.CleanupError:
+                self.fail('EPERM from a zombie-only group was not retried')
+        self.assertEqual(killpg.call_count, 3)
+        # A group that keeps refusing holds a live process we may not signal: still a failure.
+        with mock.patch.object(self.module, '_DARWIN', True), mock.patch.object(self.module, 'ZOMBIE_POLL', 0), \
+                mock.patch.object(self.module, 'ZOMBIE_RETRY', 0.05), \
+                mock.patch.object(self.module.os, 'killpg', side_effect=PermissionError()), \
+                self.assertRaises(self.module.CleanupError):
+            self.run_code('pass')
+        # Elsewhere EPERM is never retried.
+        with mock.patch.object(self.module, '_DARWIN', False), \
+                mock.patch.object(self.module.os, 'killpg',
+                                  side_effect=[PermissionError(), ProcessLookupError()]) as killpg, \
+                self.assertRaises(self.module.CleanupError):
+            self.run_code('pass')
+        self.assertEqual(killpg.call_count, 1)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS answers EPERM for a group of zombies')
+    def test_a_child_orphaned_as_a_zombie_does_not_fail_cleanup_on_macos(self):
+        """The leader exits without reaping its exited child: launchd reaps it, possibly after
+        cleanup starts. Repeated, because the window is short."""
+        code = 'import os, time\nif os.fork() == 0:\n    os._exit(0)\ntime.sleep(0.05)\n'
+        for attempt in range(20):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.run_code(code, timeout=10, grace=1).returncode, 0)
+
     def test_diagnostic_interruption_cannot_mask_the_original_timeout(self):
         def broken_diagnostic(error):
             raise KeyboardInterrupt()
@@ -480,7 +513,7 @@ def spawn(*args, **kwargs):
     if {stage!r} == 'between':
         import inspect
         lines, start = inspect.getsourcelines(procgroup._cleanup)
-        positions = [start + index for index, line in enumerate(lines) if 'attempt(lambda: os.killpg(process.pid, signal.SIGKILL)' in line]
+        positions = [start + index for index, line in enumerate(lines) if 'attempt(lambda: _signal_group(process.pid, signal.SIGKILL))' in line]
         assert len(positions) == 1, positions
         def trace(frame, event, arg):
             if frame.f_code is procgroup._cleanup.__code__ and event == 'line' and frame.f_lineno == positions[0]:
@@ -564,7 +597,7 @@ class MutationGates(unittest.TestCase):
     def test_failure_probes_reject_removed_guards(self):
         source = Path(procgroup.__file__).read_text()
         changes = [
-            ('attempt(lambda: os.killpg(process.pid, signal.SIGKILL), (ProcessLookupError,))', 'pass',
+            ('attempt(lambda: _signal_group(process.pid, signal.SIGKILL))', 'pass',
              'test_success_kills_background_group_members'),
             ('signal.signal(sig, defer)', 'signal.signal(sig, handlers[sig])',
              'test_signal_windows_and_handler_restoration'),
@@ -578,7 +611,9 @@ class MutationGates(unittest.TestCase):
             ('if trace.tb_frame.f_code in codes:', 'if False:',
              'test_cancellation_during_handler_restoration'),
             ('continue  # The signal may have interrupted the setter itself.', 'break',
-             'test_cancellation_during_handler_restoration')]
+             'test_cancellation_during_handler_restoration'),
+            ('if not _DARWIN or time.monotonic() >= deadline:', 'if True:',
+             'test_macos_eperm_for_a_zombie_only_group_is_retried_until_the_group_is_gone')]
         with tempfile.TemporaryDirectory(prefix='procgroup-mutations-') as directory:
             for index, (anchor, replacement, case) in enumerate(changes):
                 with self.subTest(guard=anchor):

@@ -1,12 +1,19 @@
 # Running local checks
 
-When executing lint, tests, typechecks or builds on Termux, run the project's
-documented command through this explicit wrapper:
+When executing lint, tests, typechecks or builds, run the project's documented
+command through this explicit wrapper:
 
 `__CHECK_COMMAND__ -- COMMAND ARGUMENTS`
 
-It repairs the child runtime's Termux interpreter paths and scratch directory.
-It does not intercept raw commands or provide filesystem containment.
+If the project's runner has an exit code that means a prerequisite is missing,
+add `--blocked-exit CODE` before `--` so that outcome is reported as blocked,
+not failed (check-unittest.py uses 125).
+
+The wrapper gives the check a writable scratch `$TMPDIR` outside Git checkouts,
+cleans up the check's process group, and reports the outcome without changing
+the check's exit status. On Termux it also starts the check through native Bash
+with termux-exec, so `/usr/bin/env` and `/bin/bash` shebangs work. It does not
+intercept raw commands or provide filesystem containment.
 Use project virtual environments explicitly, including an absolute interpreter
 path when testing a disposable source copy. Follow the project's actual runner;
 do not assume pytest, lint or typecheck gates exist.
