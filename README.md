@@ -1,19 +1,17 @@
 # agent-check
 
-**The contract:** you give agent-check one explicit check command (lint, tests, typecheck,
-build). It runs it and ends with one line, `agent-check: passed|failed|blocked (detail)`, and
-exits with the check's own status. "Blocked" means a prerequisite is missing rather than the
-check failing: either agent-check could not start the check, or the check exited with a code
-you declared with `--blocked-exit`.
+agent-check runs one explicit project check for coding agents (lint, tests, typecheck or
+build). It keeps the check's exit status and ends with one line,
+`agent-check: passed|failed|blocked (detail)`. It reports a blocked check when it cannot
+start the command or the command exits with a code you designated using `--blocked-exit`.
+It also repairs shebang execution on Termux and exposes shared Python helpers for process
+cleanup, scratch directories and check execution.
 
 ```bash
 agent-check -- make test
 agent-check --blocked-exit 125 -- python3 -B check-unittest.py tests --jobs 4
 log=$(mktemp) && agent-check --log "$log" -- npm test   # capture, show a tail, keep the status
 ```
-
-It was written for coding agents (Claude Code, Codex) that run checks on their own and must
-report them honestly.
 
 ## When to use it
 
@@ -68,18 +66,19 @@ git clone https://github.com/seanleecoder/agent-check.git
 python3 -B agent-check/install-checks.py              # installs ~/.local/bin/agent-check
 ```
 
-This tracks `main`: the installed command runs the checkout in place, so `git pull` updates it
-with no reinstall. To stay on a release instead (recommended if another project imports
-`lib/`), clone the tag:
+This tracks `main`. The installed command runs the checkout in place, so `git pull` updates it
+with no reinstall. If another project uses this checkout, pin the release tag or exact commit
+that project supports. Consumers that still import `harness_config` or `config_edit` from
+`agent-check/lib` can stay on `v0.1.0` until they migrate.
 
 ```bash
-git clone --branch v0.2.0 https://github.com/seanleecoder/agent-check.git
-python3 -B agent-check/install-checks.py
-git -C agent-check fetch --tags && git -C agent-check checkout v0.3.0   # later, to move to a newer release
+git clone --branch v0.1.0 https://github.com/seanleecoder/agent-check.git
 ```
 
-A tag checkout is a detached HEAD, so `git pull` does not apply there. Read
-[CHANGELOG.md](CHANGELOG.md) before moving to a new release.
+A tag checkout is a detached HEAD. To move to a newer release, run
+`git -C agent-check fetch --tags` and check out the published tag supported by your consumer.
+See the [published releases](https://github.com/seanleecoder/agent-check/releases) and read
+[CHANGELOG.md](CHANGELOG.md) before upgrading.
 
 Run the installer with Python 3.11 or newer (`python3.12 -B ...` if `python3` is older): the
 guidance below names the interpreter that ran it, and the installer refuses older ones.
@@ -189,9 +188,14 @@ agent-check --blocked-exit 125 -- python3 -B /path/to/agent-check/check-unittest
 
 ## Library
 
-Other checkouts add `<agent-check>/lib` to `sys.path` and import these modules by name. The layout
-(`lib/<name>.py`, `check-guidance.md.in`) and the names below are the supported surface; anything
-else is internal.
+The shared surface covers check execution, runtime preparation and process cleanup.
+`check-unittest.py` is the bundled Python test runner. Harness configuration and
+workflow orchestration live in their respective projects.
+
+Consumers run `run-check.py`, `install-checks.py` and `check-unittest.py` by path.
+The installed wrapper invokes `run-check.sh`. Consumers also read `check-guidance.md.in`
+and `INSTALLER_CAPABILITIES` by path. For Python imports, add `<agent-check>/lib` to
+`sys.path` and import the modules below by name.
 
 | Module | Supported names |
 | --- | --- |
@@ -203,9 +207,9 @@ else is internal.
 one behaviour per line. `refresh-managed-guidance` means a plain install refreshes an existing
 managed guidance block.
 
-Pin a release tag (see Install). While agent-check is 0.x, a minor release may change this surface;
-every change is listed under **Breaking** in [CHANGELOG.md](CHANGELOG.md). `check_env.VERSION`
-names the release.
+Pin a supported release tag (see Install). While agent-check is 0.x, a minor release may change
+this surface. [CHANGELOG.md](CHANGELOG.md) records changes, with breaking changes under
+**Breaking**. `check_env.VERSION` names the release.
 
 ## Tests
 

@@ -5,10 +5,13 @@ passed, failed or blocked without losing the exit status, and repairs the child'
 runtime on Termux. It also provides a small helper library other projects import from
 `lib/`: `check_env`, `check_run` and `procgroup`.
 
-Other projects put `<agent-check>/lib` on `sys.path` and may record these files by
-path (`lib/<name>.py`, `check-guidance.md.in`): keep that layout. The README's
-Library table is the supported surface; list any change to it, and to the command
-line, in CHANGELOG.md (under **Breaking** when it can break a caller).
+Other projects import `lib/<name>.py` and use `run-check.py`, `install-checks.py`,
+`check-unittest.py`, `check-guidance.md.in` and `INSTALLER_CAPABILITIES` by path.
+The installed wrapper invokes `run-check.sh`. Keep these paths and the Python
+surface in the README's Library table. List changes to this surface or the
+command line in CHANGELOG.md, under **Breaking** when they can break a caller.
+Harness configuration and workflow orchestration belong in the projects
+that own them.
 
 ## Rules
 
