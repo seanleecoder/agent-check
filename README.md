@@ -56,7 +56,7 @@ blocked or saw a signal.
 - Linux, macOS or Android (Termux); POSIX only, no Windows.
 - Bash, and Python 3.11 or newer. No third-party packages.
 
-CI runs the offline suite on Ubuntu and macOS with Python 3.11 and 3.14. The Termux repair
+CI runs the offline suite on Ubuntu and macOS with Python 3.11. The Termux repair
 itself can only be exercised on a device.
 
 ## Install
