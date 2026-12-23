@@ -14,7 +14,8 @@ temporary fixtures in a short system `$TMPDIR` outside any Git checkout: deep pa
 socket limits, and a checkout above them changes Git discovery. The opt-in live test
 (`CHECK_CAPTURE=1`, see the README) needs the `claude` CLI and is not run in CI.
 
-CI runs the offline suite on Ubuntu and macOS. Changes to the Termux runtime repair need a run on
+CI runs the offline suite on Ubuntu. The `macos` workflow runs it on macOS and is started by hand,
+because GitHub often has no macOS runner free. Changes to the Termux runtime repair need a run on
 a Termux device as well; say in the pull request where you ran it.
 
 ## Rules
@@ -31,7 +32,8 @@ a Termux device as well; say in the pull request where you ran it.
    (a test keeps them equal); list breaking changes under **Breaking**.
 2. Open a pull request; the CI matrix must pass on its final commit. Rerun it until it has passed
    three times in a row, to catch flaky tests.
-3. Run the offline suite on a Termux device, and the opt-in `CHECK_CAPTURE=1` live test.
+3. Start the `macos` workflow on that commit, or run the offline suite on a Mac if it gets no runner.
+   Run the suite on a Termux device, and the opt-in `CHECK_CAPTURE=1` live test.
 4. Merge, then tag the merge commit `vX.Y.Z` (annotated) and push only that tag:
    `git push origin vX.Y.Z`. Never move a published tag.
 5. Create the GitHub Release from the tag, with the CHANGELOG section as its notes.
