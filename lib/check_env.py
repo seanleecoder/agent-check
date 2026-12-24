@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 # The release, kept equal to the newest CHANGELOG.md heading and the release tag.
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 TOOLKIT = Path(__file__).resolve().parents[1]
 GUIDANCE_TEMPLATE = TOOLKIT / 'check-guidance.md.in'
 # A missing prerequisite, distinct from a failed check. Only our own runners use it.

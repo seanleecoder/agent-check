@@ -2,7 +2,6 @@
 import argparse
 import contextlib
 import errno
-import fcntl
 import gc
 import importlib.util
 import io
@@ -1091,10 +1090,10 @@ class Checks(unittest.TestCase):
         codex = self.root / '.codex/AGENTS.md'
         codex.parent.mkdir()
         codex.write_text('Existing user instructions.\n')
-        installer.install_guidance(self.root)
+        installer.write_guidance(self.root)
         rule = self.root / check_env.CHECK_GUIDANCE
         first = rule.read_text()
-        installer.install_guidance(self.root)
+        installer.write_guidance(self.root)
         self.assertEqual(rule.read_text(), first)
         self.assertEqual(codex.read_text(), 'Existing user instructions.\n')
         self.assertEqual(first.count(installer.BEGIN), 1)
@@ -1102,20 +1101,20 @@ class Checks(unittest.TestCase):
         self.assertNotIn('__CHECK_COMMAND__', first)
         rule.write_text('User-owned rule\n')
         with self.assertRaisesRegex(RuntimeError, 'unrelated check guidance'):
-            installer.install_guidance(self.root)
+            installer.write_guidance(self.root)
         self.assertEqual(rule.read_text(), 'User-owned rule\n')
 
     def test_guidance_preserves_other_content_and_rejects_malformed_markers(self):
         rule = self.root / check_env.CHECK_GUIDANCE
         rule.parent.mkdir(parents=True)
-        installer.install_guidance(self.root)
+        installer.write_guidance(self.root)
         rule.write_text('Existing instructions.\n' + rule.read_text() + '\nTrailing instructions.\n')
-        installer.install_guidance(self.root)
+        installer.write_guidance(self.root)
         self.assertTrue(rule.read_text().startswith('Existing instructions.\n'))
         self.assertTrue(rule.read_text().endswith('\nTrailing instructions.\n'))
         rule.write_text(installer.BEGIN + '\nmalformed markers\n')
         with self.assertRaisesRegex(RuntimeError, 'invalid managed'):
-            installer.install_guidance(self.root)
+            installer.write_guidance(self.root)
         self.assertFalse((self.root / '.codex/AGENTS.md').exists())
 
 
@@ -1161,7 +1160,7 @@ class Checks(unittest.TestCase):
 
 
 class Installer(unittest.TestCase):
-    """Fresh install, verification, execute-bit repair, foreign commands, guidance refresh."""
+    """Fresh install, verification, foreign commands, guidance refresh."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='ac install ')
@@ -1177,11 +1176,9 @@ class Installer(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def install(self, root=None, **options):
-        if root is None:
-            return installer.install(self.home, **options)
+    def install(self, root=ROOT):
         with mock.patch.object(installer, 'ROOT', root):
-            return installer.install(self.home, **options)
+            return installer.install(self.bin)
 
     def cli(self, *args, env=None):
         return subprocess.run([sys.executable, '-B', '-I', str(ROOT / 'install-checks.py'), *args],
@@ -1224,18 +1221,12 @@ class Installer(unittest.TestCase):
         self.assertEqual(rule.read_text(), text)
 
     def test_an_install_that_cannot_start_a_check_is_undone(self):
-        """No supported Python beside Bash or on PATH: a new command is removed, a repaired mode restored."""
+        """No supported Python beside Bash or on PATH: a new command is removed."""
         fake = self.fake_bash_dir('fake bash', 125)
-        with mock.patch.dict(os.environ, {'PATH': os.pathsep.join([str(fake), str(self.bin)])}):
-            with self.assertRaisesRegex(RuntimeError, 'could not run a check'):
-                self.install()
-            self.assertFalse(self.target.exists())
-            self.bin.mkdir(parents=True, exist_ok=True)
-            installer.generate(ROOT / 'run-check.sh', self.target)  # This very wrapper, not executable.
-            self.target.chmod(0o640)
-            with self.assertRaisesRegex(RuntimeError, 'could not run a check'):
-                self.install()
-        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o640)
+        with mock.patch.dict(os.environ, {'PATH': os.pathsep.join([str(fake), str(self.bin)])}), \
+                self.assertRaisesRegex(RuntimeError, 'could not run a check'):
+            self.install()
+        self.assertFalse(self.target.exists())
 
     def test_an_old_python_beside_bash_falls_back_to_a_supported_one_on_path(self):
         fake = self.fake_bash_dir('old bash', 1)  # Exit 1: the version probe's answer for < 3.11.
@@ -1262,6 +1253,7 @@ class Installer(unittest.TestCase):
         target = self.install()
         self.assertEqual(target, self.target)
         first = target.read_bytes()
+        target.chmod(0o644)
         self.assertEqual(self.install().read_bytes(), first)
         elsewhere = self.home / 'unrelated'
         elsewhere.mkdir()
@@ -1279,163 +1271,52 @@ class Installer(unittest.TestCase):
         self.assertEqual(result.returncode, 99, result.stderr)
         self.assertIn('agent-check: failed (exit 99)', result.stderr)  # Only the started wrapper prints it.
 
-    def test_failing_child_keeps_its_status_through_log(self):
-        target = self.install()
-        log = self.home / 'check log.txt'
-        result = subprocess.run([str(target), '--log', str(log), '--tail', '1', '--', sys.executable, '-c',
-                                 'print("one"); print("two"); raise SystemExit(7)'],
-                                cwd=self.home, text=True, capture_output=True, timeout=15)
-        self.assertEqual(result.returncode, 7, result.stderr)
-        self.assertEqual(result.stdout, 'two\n')
-        self.assertEqual(log.read_text(), 'one\ntwo\n')
-
-    def test_install_repairs_the_execute_bit_of_a_matching_wrapper(self):
-        target = self.install()
-        wanted, inode = target.read_bytes(), target.stat().st_ino
-        target.chmod(0o644)
-        self.assertEqual(self.install(), target)
-        self.assertTrue(os.access(target, os.X_OK))
-        self.assertEqual((target.read_bytes(), target.stat().st_ino), (wanted, inode))  # Same file, repaired.
-        self.assertEqual(self.run_command(target).returncode, 9)
-
     def test_foreign_commands_and_links_are_refused(self):
         self.bin.mkdir(parents=True)
         other = self.home / 'other'
-        installer.generate(self.home / 'elsewhere/run-other.sh', other)  # Same generator, other script.
+        other.write_bytes(installer.wrapper(self.home / 'elsewhere/run-other.sh'))  # Same generator, other script.
         for name, make in (('user command', lambda: self.target.write_text('user command\n')),
                            ('other wrapper', lambda: shutil.copy2(other, self.target)),
                            ('dangling link', lambda: self.target.symlink_to(self.home / 'nowhere')),
                            ('link to identical bytes', lambda: self.target.symlink_to(self.home / 'copy'))):
             with self.subTest(name):
-                (self.home / 'copy').write_bytes(installer.generated(ROOT / 'run-check.sh', self.bin))
+                (self.home / 'copy').write_bytes(installer.wrapper(ROOT / 'run-check.sh'))
                 make()
                 before = os.readlink(self.target) if self.target.is_symlink() else self.target.read_bytes()
-                with self.assertRaisesRegex(RuntimeError, 'unrelated command|symlink'):
+                with self.assertRaisesRegex(RuntimeError, 'unrelated command'):
                     self.install()
                 after = os.readlink(self.target) if self.target.is_symlink() else self.target.read_bytes()
                 self.assertEqual(after, before)
                 self.target.unlink()
 
-    def test_old_wrappers_and_records_are_left_alone_and_a_shadow_is_named(self):
-        """Files an older installer left behind are not this installer's to change."""
-        legacy = self.home / '.local/share/agent-config/bin/agent-check'
-        legacy.parent.mkdir(parents=True)
-        installer.generate(self.home / 'src/agent-config/toolkit/run-check.sh', legacy)
-        records = installer.state_dir(self.home) / 'backups'
-        records.mkdir(parents=True)
-        (records / 'last.json').write_text('{not json')
-        before = {path: path.read_bytes() for path in (legacy, records / 'last.json')}
-        result = self.cli(env={'PATH': os.pathsep.join([str(legacy.parent), str(self.bin), self.original_path])})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f'{legacy} comes before {self.target} on PATH', result.stderr)
-        self.assertEqual({path: path.read_bytes() for path in before}, before)
-        result = self.cli(env={'PATH': os.pathsep.join([str(self.bin), str(legacy.parent), self.original_path])})
-        self.assertNotIn('comes before', result.stderr)  # Control: no warning when ours runs.
+    def test_a_command_created_during_the_install_is_kept(self):
+        generate = installer.wrapper
 
-    def test_rollback_is_no_longer_an_option(self):
-        result = self.cli('--rollback')
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertFalse(self.target.exists())
+        def occupy(source):
+            self.target.write_text('user command\n')
+            return generate(source)
 
-    def test_publication_preserves_a_command_created_after_validation(self):
-        foreign = b'user command\n'
-        chmod = Path.chmod
-
-        def create_foreign(path, mode):
-            result = chmod(path, mode)
-            if path.name == 'agent-check' and path.parent.parent == self.bin:
-                self.target.write_bytes(foreign)
-                chmod(self.target, 0o700)
-            return result
-
-        with mock.patch.object(Path, 'chmod', create_foreign), self.assertRaises(FileExistsError):
+        with mock.patch.object(installer, 'wrapper', occupy), \
+                mock.patch.object(installer.os.path, 'lexists', return_value=False), \
+                self.assertRaises(FileExistsError):
             self.install()
-        self.assertEqual(self.target.read_bytes(), foreign)
-        self.assertEqual(self.target.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.target.read_text(), 'user command\n')
 
-    def test_exclusive_publication_fallback_cleans_up_a_failed_write(self):
-        real_open = os.fdopen
-        real_chmod = Path.chmod
-        reserved = []
-
-        @contextlib.contextmanager
-        def fail_write(fd, *args, **kwargs):
-            with real_open(fd, *args, **kwargs) as stream:
-                if self.target.exists() and os.path.samestat(os.fstat(fd), self.target.stat()):
-                    self.assertFalse(os.access(self.target, os.X_OK))
-                    reserved.append(fd)
-
-                    def partial_write(data):
-                        stream.write(data[:8])
-                        raise OSError(errno.ENOSPC, 'simulated failed wrapper write')
-
-                    yield mock.Mock(wraps=stream, write=mock.Mock(side_effect=partial_write))
-                else:
-                    yield stream
-
-        def occupy(path, mode):
-            real_chmod(path, mode)
-            if path.name == 'agent-check' and path.parent.parent == self.bin:
-                self.target.write_bytes(b'foreign')
-
-        unsupported = OSError(errno.ENOSYS, 'atomic publication unavailable')
-        with mock.patch.object(installer.os, 'link', None, create=True), \
-                mock.patch.object(installer, 'rename_no_replace', side_effect=unsupported, create=True):
-            with mock.patch.object(installer.os, 'fdopen', fail_write), self.assertRaises(OSError) as failure:
-                self.install()
-            self.assertEqual(failure.exception.errno, errno.ENOSPC)
-            self.assertTrue(reserved)
-            self.assertFalse(self.target.exists())
-
-            with mock.patch.object(Path, 'chmod', occupy), self.assertRaises(FileExistsError):
-                self.install()
-            self.assertEqual(self.target.read_bytes(), b'foreign')
-            self.target.unlink()
-            self.assertEqual(self.install(), self.target)
-            self.assertEqual(self.run_command(self.target).returncode, 9)
-
-    @unittest.skipUnless(Path('/proc/self/fdinfo').is_dir(), 'needs /proc/self/fdinfo')
-    def test_no_descriptor_writes_the_command_while_it_runs(self):
-        """Linux refuses to execute a file open for writing (ETXTBSY); every publication path
-        must have closed its writer before the installer runs the new command."""
-        real_smoke, writers = installer.smoke, []
-
-        def smoke(path):
-            for entry in Path('/proc/self/fd').iterdir():
-                try:
-                    same = os.path.samestat(os.stat(entry), path.stat())
-                    flags = int((Path('/proc/self/fdinfo') / entry.name).read_text().split('flags:')[1].split()[0], 8)
-                except (OSError, IndexError, ValueError):
-                    continue
-                if same and flags & os.O_ACCMODE != os.O_RDONLY:
-                    writers.append(entry.name)
-            return real_smoke(path)
-
-        unsupported = OSError(errno.ENOSYS, 'atomic publication unavailable')
-        for fallback in (False, True):
-            with self.subTest(exclusive_fallback=fallback), mock.patch.object(installer, 'smoke', smoke):
-                with contextlib.ExitStack() as stack:
-                    if fallback:
-                        stack.enter_context(mock.patch.object(installer.os, 'link', None, create=True))
-                        stack.enter_context(mock.patch.object(installer, 'rename_no_replace',
-                                                              side_effect=unsupported, create=True))
-                    self.assertEqual(self.install(), self.target)
-                self.assertEqual(writers, [])
-                self.target.unlink()
-
-    def test_installer_lock_refuses_a_concurrent_run(self):
-        directory = installer.state_dir(self.home)
-        directory.mkdir(parents=True)
-        with (directory / 'installer.lock').open('wb') as holder:
-            fcntl.flock(holder, fcntl.LOCK_EX)
-            for args in ((), ('--guidance',), ('--bin-dir', 'somewhere')):
-                with self.subTest(args=args):
-                    result = self.cli(*args)
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn('retry when it finishes', result.stderr)
-            self.assertFalse(self.target.exists())
-            self.assertFalse((self.home / check_env.CHECK_GUIDANCE).exists())
-        self.assertEqual(self.cli().returncode, 0)
+    def test_warns_when_another_command_or_none_is_on_path(self):
+        other = self.home / 'other/agent-check'
+        other.parent.mkdir()
+        other.write_text('#!/bin/sh\n')
+        other.chmod(0o755)
+        # This device's own installed agent-check would hide the last case.
+        rest = [entry for entry in self.original_path.split(os.pathsep)
+                if not os.path.lexists(os.path.join(entry, 'agent-check'))]
+        for entries, warning in (([other.parent, self.bin], f'runs {other}, not {self.target}'),
+                                 ([self.bin, other.parent], None), ([], f'runs nothing, not {self.target}')):
+            with self.subTest(warning=warning):
+                result = self.cli(env={'PATH': os.pathsep.join(map(str, [*entries, *rest]))})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(warning or '', result.stderr)
+                self.assertEqual('warning' in result.stderr, warning is not None, result.stderr)
 
     def test_default_install_refreshes_only_this_checkouts_managed_rule(self):
         rule = self.home / check_env.CHECK_GUIDANCE
@@ -1451,35 +1332,21 @@ class Installer(unittest.TestCase):
         old = managed(ROOT / 'run-check.py')
         rule.write_bytes(old)
         rule.chmod(0o640)
-        self.install()
+        self.assertEqual(self.cli().returncode, 0)
         new = rule.read_bytes()
         self.assertIn(check_env.guidance(str(interpreter)).splitlines()[0].encode(), new)
         self.assertNotIn(b'old guidance', new)
         self.assertTrue(new.startswith(b'before\r\n') and new.endswith(b'\r\nafter\r\n'))
         self.assertEqual(rule.stat().st_mode & 0o777, 0o640)
-        [saved] = (installer.state_dir(self.home) / 'check-guidance-backups').iterdir()
-        self.assertEqual(saved.read_bytes(), old)
 
-        for name, text, options in (('another runner', managed(self.home / 'elsewhere/run-check.py'), {}),
-                                    ('custom destination', old, {'bin_dir': self.home / 'scratch bin'})):
-            with self.subTest(name), contextlib.redirect_stderr(io.StringIO()) as stderr:
+        for name, text, args in (('another runner', managed(self.home / 'elsewhere/run-check.py'), ()),
+                                 ('custom destination', old, ('--bin-dir', str(self.home / 'scratch bin')))):
+            with self.subTest(name):
                 rule.write_bytes(text)
-                self.install(**options)
-                self.assertEqual(rule.read_bytes(), text)
-                self.assertEqual('was not refreshed' in stderr.getvalue(), name == 'another runner')
-
-    def test_installer_warns_only_when_the_destination_is_off_path(self):
-        alias = self.home / 'alias'
-        self.bin.mkdir(parents=True)
-        alias.symlink_to(self.bin, target_is_directory=True)
-        cmd = [sys.executable, '-B', str(ROOT / 'install-checks.py')]
-        for cwd, entry, expected in ((self.home, '.', True), (self.home, 'alias', False),
-                                     (self.bin, '', False)):
-            with self.subTest(cwd=cwd, entry=entry):
-                env = {**os.environ, 'HOME': str(self.home), 'PATH': f'{entry}{os.pathsep}{self.original_path}'}
-                result = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=60)
+                result = self.cli(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual('is not on PATH' in result.stderr, expected, result.stderr)
+                self.assertEqual(rule.read_bytes(), text)
+                self.assertEqual('was not refreshed' in result.stderr, name == 'another runner')
 
     def test_install_from_escaped_checkout_paths_uses_actual_generator(self):
         for name in ('checkout with spaces', "quote'and$dollar", 'line\nbreak'):

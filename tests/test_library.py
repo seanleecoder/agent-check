@@ -1,4 +1,4 @@
-"""The lib/ contract other checkouts rely on: layout, capability line, and each module's behaviour."""
+"""The lib/ contract other checkouts rely on: layout and each module's behaviour."""
 from pathlib import Path
 import subprocess
 import sys
@@ -21,10 +21,6 @@ class Layout(unittest.TestCase):
             self.assertNotIn(name, sys.stdlib_module_names)
         self.assertTrue((ROOT / 'check-guidance.md.in').is_file())
         self.assertEqual(check_env.GUIDANCE_TEMPLATE, ROOT / 'check-guidance.md.in')
-
-    def test_installer_capability_line(self):
-        """Other installers that manage the same guidance probe this exact line before relying on it."""
-        self.assertIn('refresh-managed-guidance', (ROOT / 'INSTALLER_CAPABILITIES').read_text().split('\n'))
 
     def test_each_module_imports_alone_under_isolated_startup(self):
         for name in LIBRARY:

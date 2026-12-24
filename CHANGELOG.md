@@ -4,6 +4,21 @@ agent-check follows [Semantic Versioning](https://semver.org). While the version
 minor release may change the command-line contract or the supported library surface (the
 README's Library table); every such change is listed here under **Breaking**.
 
+## 0.3.0 (unreleased)
+
+### Breaking
+
+- **`INSTALLER_CAPABILITIES` is removed.** To test for a recent enough agent-check, look for
+  `--blocked-exit` in `run-check.py`. Update agent-config before agent-check: its older
+  `install.sh` refuses an agent-check without that file.
+- `install-checks.py` no longer saves the previous guidance under `~/.local/state/agent-check/`.
+  It replaces only its own block and keeps the text around it.
+
+### Changed
+
+- `install-checks.py` is about a third of its size. It still never replaces a command it did not
+  generate. One warning now covers a missing and a shadowed `agent-check` on `PATH`.
+
 ## 0.2.0 (2026-12-07)
 
 agent-check narrows to the check wrapper, its unittest runner and the library those use.
@@ -42,9 +57,4 @@ agent-check narrows to the check wrapper, its unittest runner and the library th
   shadow its imports; the check still inherits `PYTHONPATH`.
 - `check-unittest.py --durations` rejects negative values.
 
-## 0.1.0 (2026-12-01)
-
-First public release: the `agent-check` command (passed/failed/blocked with the exit status
-kept, `--log` tail, timeout, process-group cleanup, scratch `TMPDIR` outside Git checkouts,
-Termux shebang repair), `check-unittest.py` (empty collections fail, `--require`, `--jobs`),
-the installer with optional Claude Code guidance, and the `lib/` helper library.
+The 0.1.0 notes are in this file at the tag `v0.1.0`.
