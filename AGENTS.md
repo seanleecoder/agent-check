@@ -27,3 +27,12 @@ that own them.
    process state, synchronise on readiness rather than sleeping, and skip a
    platform-specific test explicitly with a reason.
 6. `check_env.VERSION` equals the newest CHANGELOG.md heading; a test enforces it.
+
+## Releasing
+
+1. Set `check_env.VERSION` and date the newest CHANGELOG.md heading, in a pull request. CI must
+   pass on its last commit.
+2. Start the `macos` workflow on that commit, or run the suite on a Mac. On a Termux device, run
+   the suite and the opt-in live test (`CHECK_CAPTURE=1`, see the README).
+3. Merge, tag the merge commit `vX.Y.Z` (annotated), push only that tag, and create the GitHub
+   Release with the CHANGELOG section as its notes. Never move a published tag.
